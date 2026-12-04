@@ -157,7 +157,7 @@ def get_due_date(assignment: Assignment) -> str:
 
 def sort_by_due_date(assignments: list[Assignment]) -> list[Assignment]:
     """Return a new list ordered from the earliest due date to the latest.
-
+    """
     return sorted(assignments, key=get_due_date)
 
 
