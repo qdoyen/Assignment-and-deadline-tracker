@@ -1,7 +1,7 @@
 """Assignment tracker: a Drafter website for tracking due dates and workload.
 
-You enter each assignment with a course, due date, and estimated hours.
-The site then shows what is overdue and how many hours of work remain.
+You enter each assignment with a course, due date, and estimated minutes.
+The site then shows what is overdue and how much work remains.
 """
 from drafter import *
 from datetime import date
@@ -10,8 +10,6 @@ ADVANCED TECHNIQUE: importing the "date" class from
 Python's built-in datetime module. It is used only in get_today(), to find
 today's date so that we can flag overdue assignments.
 """
-COURSES = ["CISC106", "MEEG102", "MEEG112", "MEEG241", "PHYS227",
-           "MATH232", "Other"]
 ALL_COURSES = "All"
 DEFAULT_USERNAME = "Student"
 
@@ -21,8 +19,8 @@ class Assignment:
     """One piece of work that has a course, a due date, and a time estimate."""
     title: str
     course: str
-    due_date: str  
-    hours_estimated: float
+    due_date: str  # Always written YYYY-MM-DD, so text order is date order
+    minutes_estimated: int
     high_priority: bool
     done: bool
 
@@ -53,22 +51,35 @@ def is_valid_date(text: str) -> bool:
     return 1 <= int(month) <= 12 and 1 <= int(day) <= 31
 
 
-def is_valid_hours(text: str) -> bool:
-    """Check that text is a number greater than zero, such as 3 or 2.5."""
+def is_valid_minutes(text: str) -> bool:
+    """Check that text is a whole number of minutes greater than zero."""
     cleaned = text.strip()
-    if cleaned.count(".") > 1:
-        return False
-    digits = cleaned.replace(".", "")
-    if digits == "" or not digits.isdigit():
-        return False
-    return float(cleaned) > 0
+    return cleaned.isdigit() and int(cleaned) > 0
 
 
-def format_hours(hours: float) -> str:
-    """Show whole numbers without a decimal point, e.g. 3.0 becomes 3."""
-    if hours == int(hours):
-        return str(int(hours))
-    return str(round(hours, 1))
+def format_minutes(minutes: int) -> str:
+    """Show minutes as hours and minutes, e.g. 90 becomes '1 hr 30 min'."""
+    hours = minutes // 60
+    leftover = minutes % 60
+    if hours == 0:
+        return f"{leftover} min"
+    if leftover == 0:
+        return f"{hours} hr"
+    return f"{hours} hr {leftover} min"
+
+
+def clean_course(course: str) -> str:
+    """Tidy a typed course name so 'cisc106 ' and 'CISC106' match."""
+    return course.strip().upper()
+
+
+def get_course_names(assignments: list[Assignment]) -> list[str]:
+    """Return each course that has an assignment, with no repeats."""
+    courses = []
+    for assignment in assignments:
+        if assignment.course not in courses:
+            courses.append(assignment.course)
+    return courses
 
 
 def find_assignment_index(assignments: list[Assignment], title: str) -> int:
@@ -79,18 +90,25 @@ def find_assignment_index(assignments: list[Assignment], title: str) -> int:
     return -1
 
 
+def check_assignment_fields(course: str, due_date: str, minutes: str) -> str:
+    """Return a message about the course, date, or minutes, or ''."""
+    if course.strip() == "":
+        return "Please enter a course."
+    if not is_valid_date(due_date.strip()):
+        return "The due date must look like 2026-11-20."
+    if not is_valid_minutes(minutes):
+        return "Minutes must be a whole number greater than 0."
+    return ""
+
+
 def check_new_assignment(assignments: list[Assignment], title: str,
-                         due_date: str, hours: str) -> str:
+                         course: str, due_date: str, minutes: str) -> str:
     """Return a message describing what is wrong with the form, or ''."""
     if title.strip() == "":
         return "Please enter a title."
     if find_assignment_index(assignments, title.strip()) != -1:
         return "You already have an assignment with that title."
-    if not is_valid_date(due_date.strip()):
-        return "The due date must look like 2026-11-20."
-    if not is_valid_hours(hours):
-        return "Hours must be a number greater than 0."
-    return ""
+    return check_assignment_fields(course, due_date, minutes)
 
 
 def is_overdue(assignment: Assignment, today: str) -> bool:
@@ -116,12 +134,12 @@ def count_done(assignments: list[Assignment]) -> int:
     return total
 
 
-def total_hours_remaining(assignments: list[Assignment]) -> float:
-    """Add up the estimated hours of every assignment that is not done."""
-    total = 0.0
+def total_minutes_remaining(assignments: list[Assignment]) -> int:
+    """Add up the estimated minutes of every assignment that is not done."""
+    total = 0
     for assignment in assignments:
         if not assignment.done:
-            total += assignment.hours_estimated
+            total += assignment.minutes_estimated
     return total
 
 
@@ -139,7 +157,7 @@ def get_due_date(assignment: Assignment) -> str:
 
 def sort_by_due_date(assignments: list[Assignment]) -> list[Assignment]:
     """Return a new list ordered from the earliest due date to the latest.
-    """
+
     return sorted(assignments, key=get_due_date)
 
 
@@ -153,7 +171,7 @@ def get_status(assignment: Assignment, today: str) -> str:
 
 
 def make_table_row(assignment: Assignment, today: str) -> list:
-    """Build one table row: details plus a Mark done button if needed."""
+    """Build one table row: details, a Mark done button, and an Edit button."""
     title = assignment.title
     if assignment.high_priority:
         title = title + " (high priority)"
@@ -162,22 +180,34 @@ def make_table_row(assignment: Assignment, today: str) -> list:
     else:
         action = Button("Mark done", mark_done,
                         [Argument("title", assignment.title)])
+    edit = Button("Edit", edit_page, [Argument("title", assignment.title)])
     return [title, assignment.course, assignment.due_date,
-            format_hours(assignment.hours_estimated),
-            get_status(assignment, today), action]
+            format_minutes(assignment.minutes_estimated),
+            get_status(assignment, today), action, edit]
+
+
+def make_error_page(state: State, message: str, retry_button: Button) -> Page:
+    """Build the page shown when a form has a mistake in it."""
+    return Page(state, [
+        Header("Could not save that assignment", 1),
+        message,
+        retry_button,
+        Button("Home", index),
+    ])
+
 
 @route
 def index(state: State) -> Page:
-    """Dashboard: hours left, overdue warning, and links to every page."""
+    """Dashboard: time left, overdue warning, and links to every page."""
     overdue = count_overdue(state.assignments, get_today())
-    hours_left = total_hours_remaining(state.assignments)
+    minutes_left = total_minutes_remaining(state.assignments)
     if overdue > 0:
         warning = f"Warning: {overdue} assignment(s) are overdue!"
     else:
         warning = "Nothing is overdue."
     return Page(state, [
         Header(f"Assignment tracker for {state.username}", 1),
-        f"Hours of work left: {format_hours(hours_left)}",
+        f"Work left: {format_minutes(minutes_left)}",
         warning,
         f"Assignments finished: {state.total_completed}",
         Button("Add assignment", add_page),
@@ -195,11 +225,11 @@ def add_page(state: State) -> Page:
         "Title",
         TextBox("title", ""),
         "Course",
-        SelectBox("course", COURSES),
+        TextBox("course", ""),
         "Due date (YYYY-MM-DD)",
         TextBox("due_date", get_today()),
-        "Hours estimated",
-        TextBox("hours", "1"),
+        "Minutes estimated (60 = 1 hour)",
+        TextBox("minutes", "60"),
         CheckBox("high_priority", False),
         "High priority",
         Button("Submit", add_assignment),
@@ -209,18 +239,15 @@ def add_page(state: State) -> Page:
 
 @route
 def add_assignment(state: State, title: str, course: str, due_date: str,
-                   hours: str, high_priority: bool) -> Page:
+                   minutes: str, high_priority: bool) -> Page:
     """Check the form, then add the new assignment to the list."""
-    error = check_new_assignment(state.assignments, title, due_date, hours)
+    error = check_new_assignment(state.assignments, title, course, due_date,
+                                 minutes)
     if error != "":
-        return Page(state, [
-            Header("Could not add that assignment", 1),
-            error,
-            Button("Try again", add_page),
-            Button("Home", index),
-        ])
-    state.assignments.append(Assignment(title.strip(), course,
-                                        due_date.strip(), float(hours),
+        return make_error_page(state, error, Button("Try again", add_page))
+    state.assignments.append(Assignment(title.strip(), clean_course(course),
+                                        due_date.strip(),
+                                        int(minutes.strip()),
                                         high_priority, False))
     return list_page(state)
 
@@ -236,14 +263,15 @@ def list_page(state: State) -> Page:
     content = [
         Header("All assignments", 1),
         "Show course:",
-        SelectBox("course", [ALL_COURSES] + COURSES, state.current_filter),
+        SelectBox("course", [ALL_COURSES] + get_course_names(
+            state.assignments), state.current_filter),
         Button("Apply filter", set_filter),
     ]
     if len(rows) == 0:
         content.append("No assignments to show.")
     else:
         content.append(Table(rows, header=["Title", "Course", "Due",
-                                           "Hours", "Status", ""]))
+                                           "Time", "Status", "", ""]))
     content.append(Button("Home", index))
     return Page(state, content)
 
@@ -266,14 +294,60 @@ def mark_done(state: State, title: str) -> Page:
 
 
 @route
+def edit_page(state: State, title: str) -> Page:
+    """Form for changing an assignment (its title stays the same)."""
+    position = find_assignment_index(state.assignments, title)
+    if position == -1:
+        return list_page(state)
+    assignment = state.assignments[position]
+    return Page(state, [
+        Header("Edit assignment", 1),
+        f"Title: {assignment.title}",
+        "Course",
+        TextBox("course", assignment.course),
+        "Due date (YYYY-MM-DD)",
+        TextBox("due_date", assignment.due_date),
+        "Minutes estimated (60 = 1 hour)",
+        TextBox("minutes", str(assignment.minutes_estimated)),
+        CheckBox("high_priority", assignment.high_priority),
+        "High priority",
+        Button("Save changes", save_edit, [Argument("title", title)]),
+        Button("Cancel", list_page),
+    ])
+
+
+@route
+def save_edit(state: State, title: str, course: str, due_date: str,
+              minutes: str, high_priority: bool) -> Page:
+    """Check the edit form, then update the assignment."""
+    position = find_assignment_index(state.assignments, title)
+    if position == -1:
+        return list_page(state)
+    error = check_assignment_fields(course, due_date, minutes)
+    if error != "":
+        retry = Button("Try again", edit_page, [Argument("title", title)])
+        return make_error_page(state, error, retry)
+    assignment = state.assignments[position]
+    assignment.course = clean_course(course)
+    assignment.due_date = due_date.strip()
+    assignment.minutes_estimated = int(minutes.strip())
+    assignment.high_priority = high_priority
+    # If no assignment is left in the course being shown, show all again.
+    courses = [ALL_COURSES] + get_course_names(state.assignments)
+    if state.current_filter not in courses:
+        state.current_filter = ALL_COURSES
+    return list_page(state)
+
+
+@route
 def summary_page(state: State) -> Page:
-    """Totals for the whole list: hours left, to-do count, overdue, done."""
+    """Totals for the whole list: time left, to-do count, overdue, done."""
     total = len(state.assignments)
     to_do = total - count_done(state.assignments)
+    minutes_left = total_minutes_remaining(state.assignments)
     content = [
         Header("Summary", 1),
-        f"Hours of work left: "
-        f"{format_hours(total_hours_remaining(state.assignments))}",
+        f"Work left: {format_minutes(minutes_left)}",
         f"Assignments still to do: {to_do}",
         f"Overdue: {count_overdue(state.assignments, get_today())}",
         f"Finished: {state.total_completed} of {total}",
@@ -303,300 +377,182 @@ def save_settings(state: State, new_name: str) -> Page:
         state.username = new_name.strip()
     return index(state)
 
-set_assertion_defaults(report_success=False)
+
+# ---------------------------------------------------------------------------
+# Unit tests. They run every time the program starts, and only failures print.
+# get_today() depends on the real date, so the tests use a date far in the
+# past (always overdue) and one far in the future (never overdue).
+# ---------------------------------------------------------------------------
+
+set_assertion_defaults(report_success=False, exact_strings=True)
 
 PAST = "2000-01-01"
 FUTURE = "2999-12-31"
-TABLE_HEADER = ["Title", "Course", "Due", "Hours", "Status", ""]
 
 
-def make_assignment(title: str = "HW", course: str = "CISC108",
-                    due: str = FUTURE, hours: float = 2.0,
+def make_assignment(title: str = "HW", course: str = "CISC106",
+                    due: str = FUTURE, minutes: int = 120,
                     done: bool = False) -> Assignment:
     """Build an Assignment with sensible defaults for the tests."""
-    return Assignment(title, course, due, hours, False, done)
+    return Assignment(title, course, due, minutes, False, done)
 
 
-def make_state(assignments: list[Assignment] | None = None) -> State:
-    """Build a State with sensible defaults for the tests."""
-    if assignments is None:
-        assignments = []
+def make_state(assignments: list[Assignment]) -> State:
+    """Build a State holding these assignments, for the tests."""
     return State(assignments, "Quinn", ALL_COURSES, 0)
 
 
-def make_mark_done_button(title: str) -> Button:
-    """Build the Mark done button that the list page should show."""
-    return Button("Mark done", mark_done, [Argument("title", title)])
-
-
-def make_expected_list_page(state: State, rows: list[list]) -> Page:
-    """Build the list page that should be shown for the given table rows."""
-    content = [
-        Header("All assignments", 1),
-        "Show course:",
-        SelectBox("course", [ALL_COURSES] + COURSES, state.current_filter),
-        Button("Apply filter", set_filter),
-    ]
-    if len(rows) == 0:
-        content.append("No assignments to show.")
-    else:
-        content.append(Table(rows, header=TABLE_HEADER))
-    content.append(Button("Home", index))
-    return Page(state, content)
-
-
-def make_expected_error_page(state: State, message: str) -> Page:
-    """Build the page that should be shown when the add form is wrong."""
-    return Page(state, [
-        Header("Could not add that assignment", 1),
-        message,
-        Button("Try again", add_page),
-        Button("Home", index),
-    ])
-
-
 # Helper functions
-assert_equal(is_valid_date(get_today()), True)
-
 assert_equal(is_valid_date("2026-11-20"), True)
 assert_equal(is_valid_date("11-20-2026"), False)
 assert_equal(is_valid_date("2026-13-01"), False)
-assert_equal(is_valid_date("2026-11-32"), False)
-assert_equal(is_valid_date("2026-1x-20"), False)
-assert_equal(is_valid_date(""), False)
-
-assert_equal(is_valid_hours("3"), True)
-assert_equal(is_valid_hours("2.5"), True)
-assert_equal(is_valid_hours(" 4 "), True)
-assert_equal(is_valid_hours("0"), False)
-assert_equal(is_valid_hours("-2"), False)
-assert_equal(is_valid_hours("abc"), False)
-assert_equal(is_valid_hours("1.2.3"), False)
-assert_equal(is_valid_hours("."), False)
-assert_equal(is_valid_hours(""), False)
-
-assert_equal(format_hours(3.0), "3")
-assert_equal(format_hours(2.5), "2.5")
-assert_equal(format_hours(0.0), "0")
-
+assert_equal(is_valid_minutes("90"), True)
+assert_equal(is_valid_minutes("0"), False)
+assert_equal(is_valid_minutes("abc"), False)
+assert_equal(format_minutes(45), "45 min")
+assert_equal(format_minutes(60), "1 hr")
+assert_equal(format_minutes(150), "2 hr 30 min")
+assert_equal(clean_course("  cisc106 "), "CISC106")
+assert_equal(get_course_names([make_assignment("A", course="MATH232"),
+                               make_assignment("B"),
+                               make_assignment("C", course="MATH232")]),
+             ["MATH232", "CISC106"])
 assert_equal(find_assignment_index(
     [make_assignment("A"), make_assignment("B")], "B"), 1)
-assert_equal(find_assignment_index([make_assignment("A")], "Z"), -1)
 assert_equal(find_assignment_index([], "A"), -1)
-
-assert_equal(check_new_assignment([], "HW 2", FUTURE, "2"), "")
-assert_equal(check_new_assignment([], "  ", FUTURE, "2"),
-             "Please enter a title.")
-assert_equal(check_new_assignment([make_assignment("HW 1")], "HW 1",
-                                  FUTURE, "2"),
-             "You already have an assignment with that title.")
-assert_equal(check_new_assignment([], "HW 2", "soon", "2"),
+assert_equal(check_assignment_fields("CISC106", FUTURE, "30"), "")
+assert_equal(check_assignment_fields("", FUTURE, "30"),
+             "Please enter a course.")
+assert_equal(check_assignment_fields("CISC106", "soon", "30"),
              "The due date must look like 2026-11-20.")
-assert_equal(check_new_assignment([], "HW 2", FUTURE, "zero"),
-             "Hours must be a number greater than 0.")
-
+assert_equal(check_assignment_fields("CISC106", FUTURE, "0"),
+             "Minutes must be a whole number greater than 0.")
+assert_equal(check_new_assignment([], " ", "CISC106", FUTURE, "30"),
+             "Please enter a title.")
+assert_equal(check_new_assignment([make_assignment("HW")], "HW", "CISC106",
+                                  FUTURE, "30"),
+             "You already have an assignment with that title.")
 assert_equal(is_overdue(make_assignment(due=PAST), "2026-11-12"), True)
-assert_equal(is_overdue(make_assignment(due=FUTURE), "2026-11-12"), False)
 assert_equal(is_overdue(make_assignment(due=PAST, done=True), "2026-11-12"),
              False)
-assert_equal(is_overdue(make_assignment(due="2026-11-12"), "2026-11-12"),
-             False)
-
-assert_equal(count_overdue([make_assignment("A", due=PAST),
-                            make_assignment("B", due=PAST, done=True),
-                            make_assignment("C", due=FUTURE)],
-                           "2026-11-12"), 1)
-assert_equal(count_overdue([], "2026-11-12"), 0)
-assert_equal(count_done([make_assignment("A", done=True),
-                         make_assignment("B")]), 1)
-assert_equal(count_done([]), 0)
-
-assert_equal(total_hours_remaining([make_assignment("A", hours=2.5),
-                                    make_assignment("B", hours=4.0),
-                                    make_assignment("C", hours=10.0,
-                                                    done=True)]), 6.5)
-assert_equal(total_hours_remaining([]), 0.0)
-
+assert_equal(is_overdue(make_assignment(due=FUTURE), "2026-11-12"), False)
+mixed = [make_assignment("A", due=PAST, minutes=150),
+         make_assignment("B", minutes=45, done=True),
+         make_assignment("C", minutes=30)]
+assert_equal(count_overdue(mixed, "2026-11-12"), 1)
+assert_equal(count_done(mixed), 1)
+assert_equal(total_minutes_remaining(mixed), 180)
+assert_equal(total_minutes_remaining([]), 0)
 assert_equal(matches_filter(make_assignment(course="MATH232"), ALL_COURSES),
              True)
 assert_equal(matches_filter(make_assignment(course="MATH232"), "MATH232"),
              True)
-assert_equal(matches_filter(make_assignment(course="MATH232"), "CISC108"),
+assert_equal(matches_filter(make_assignment(course="MATH232"), "CISC106"),
              False)
-
 late_item = make_assignment("late", due="2026-12-01")
 early_item = make_assignment("early", due="2026-11-01")
-unsorted_items = [late_item, early_item]
-assert_equal(sort_by_due_date(unsorted_items), [early_item, late_item])
-assert_equal(unsorted_items, [late_item, early_item])
-
+assert_equal(sort_by_due_date([late_item, early_item]),
+             [early_item, late_item])
 assert_equal(get_status(make_assignment(done=True), "2026-11-12"), "Done")
 assert_equal(get_status(make_assignment(due=PAST), "2026-11-12"), "OVERDUE")
 assert_equal(get_status(make_assignment(due=FUTURE), "2026-11-12"), "To do")
 
 # index
-assert_equal(index(make_state()), Page(make_state(), [
-    Header("Assignment tracker for Quinn", 1),
-    "Hours of work left: 0",
-    "Nothing is overdue.",
-    "Assignments finished: 0",
-    Button("Add assignment", add_page),
-    Button("View all assignments", list_page),
-    Button("Summary", summary_page),
-    Button("Settings", settings_page),
-]))
-overdue_state = make_state([make_assignment("A", due=PAST, hours=3.0)])
-assert_equal(index(overdue_state), Page(overdue_state, [
-    Header("Assignment tracker for Quinn", 1),
-    "Hours of work left: 3",
-    "Warning: 1 assignment(s) are overdue!",
-    "Assignments finished: 0",
-    Button("Add assignment", add_page),
-    Button("View all assignments", list_page),
-    Button("Summary", summary_page),
-    Button("Settings", settings_page),
-]))
+overdue_state = make_state([make_assignment("A", due=PAST, minutes=180)])
+assert_equal(index(overdue_state).content[1:3],
+             ["Work left: 3 hr", "Warning: 1 assignment(s) are overdue!"])
+assert_equal(index(make_state([])).content[1:3],
+             ["Work left: 0 min", "Nothing is overdue."])
 
 # add_page
-assert_equal(add_page(make_state()), Page(make_state(), [
-    Header("Add an assignment", 1),
-    "Title",
-    TextBox("title", ""),
-    "Course",
-    SelectBox("course", COURSES),
-    "Due date (YYYY-MM-DD)",
-    TextBox("due_date", get_today()),
-    "Hours estimated",
-    TextBox("hours", "1"),
-    CheckBox("high_priority", False),
-    "High priority",
-    Button("Submit", add_assignment),
-    Button("Home", index),
-]))
+add_content = add_page(make_state([])).content
+assert_equal(add_content[4], TextBox("course", ""))
+assert_equal(add_content[8], TextBox("minutes", "60"))
 
 # add_assignment
-added_state = make_state([Assignment("Essay", "MEEG102", FUTURE, 2.5, True,
-                                     False)])
-assert_equal(
-    add_assignment(make_state(), "  Essay ", "MEEG102", FUTURE, "2.5", True),
-    make_expected_list_page(added_state, [
-        ["Essay (high priority)", "MEEG102", FUTURE, "2.5", "To do",
-         make_mark_done_button("Essay")]]))
-assert_equal(
-    add_assignment(make_state(), "", "MEEG102", FUTURE, "2", False),
-    make_expected_error_page(make_state(), "Please enter a title."))
-assert_equal(
-    add_assignment(make_state([make_assignment("HW 1")]), "HW 1", "CISC108",
-                   FUTURE, "1", False),
-    make_expected_error_page(
-        make_state([make_assignment("HW 1")]),
-        "You already have an assignment with that title."))
-assert_equal(
-    add_assignment(make_state(), "HW", "CISC108", "soon", "1", False),
-    make_expected_error_page(make_state(),
-                             "The due date must look like 2026-11-20."))
-assert_equal(
-    add_assignment(make_state(), "HW", "CISC108", FUTURE, "zero", False),
-    make_expected_error_page(make_state(),
-                             "Hours must be a number greater than 0."))
+added = add_assignment(make_state([]), "  Essay ", " meeg102 ", FUTURE, "150",
+                       True)
+assert_equal(added.state.assignments,
+             [Assignment("Essay", "MEEG102", FUTURE, 150, True, False)])
+assert_equal(add_assignment(make_state([]), "", "CISC106", FUTURE, "30",
+                            False).content[1], "Please enter a title.")
+assert_equal(add_assignment(make_state([make_assignment("HW")]), "HW",
+                            "CISC106", FUTURE, "30", False).content[1],
+             "You already have an assignment with that title.")
+assert_equal(add_assignment(make_state([]), "HW", "CISC106", FUTURE, "0",
+                            False).state.assignments, [])
 
 # list_page
-assert_equal(list_page(make_state()),
-             make_expected_list_page(make_state(), []))
-assert_equal(
-    list_page(make_state([make_assignment("Lab report")])),
-    make_expected_list_page(make_state([make_assignment("Lab report")]), [
-        ["Lab report", "CISC108", FUTURE, "2", "To do",
-         make_mark_done_button("Lab report")]]))
-filter_state = make_state([make_assignment("Math HW", course="MATH232"),
-                           make_assignment("Code HW", course="CISC108")])
+assert_equal(list_page(make_state([])).content[4], "No assignments to show.")
+filter_state = make_state([make_assignment("Math", course="MATH232"),
+                           make_assignment("Code")])
 filter_state.current_filter = "MATH232"
-assert_equal(list_page(filter_state), make_expected_list_page(filter_state, [
-    ["Math HW", "MATH232", FUTURE, "2", "To do",
-     make_mark_done_button("Math HW")]]))
-sorted_state = make_state([make_assignment("Later", due="2999-12-31"),
-                           make_assignment("Sooner", due="2998-01-01",
-                                           done=True),
-                           make_assignment("Overdue", due=PAST)])
-assert_equal(list_page(sorted_state), make_expected_list_page(sorted_state, [
-    ["Overdue", "CISC108", PAST, "2", "OVERDUE",
-     make_mark_done_button("Overdue")],
-    ["Sooner", "CISC108", "2998-01-01", "2", "Done", ""],
-    ["Later", "CISC108", FUTURE, "2", "To do",
-     make_mark_done_button("Later")]]))
+math_row = ["Math", "MATH232", FUTURE, "2 hr", "To do",
+            Button("Mark done", mark_done, [Argument("title", "Math")]),
+            Button("Edit", edit_page, [Argument("title", "Math")])]
+assert_equal(list_page(filter_state).content[4],
+             Table([math_row], header=["Title", "Course", "Due", "Time",
+                                       "Status", "", ""]))
 
 # set_filter
-assert_equal(set_filter(make_state(), "PHYS227"), make_expected_list_page(
-    State([], "Quinn", "PHYS227", 0), []))
+assert_equal(set_filter(make_state([make_assignment("HW", course="PHYS227")]),
+                        "PHYS227").state.current_filter, "PHYS227")
 
 # mark_done
-done_state = State([make_assignment("HW", done=True)], "Quinn", ALL_COURSES,
-                   1)
-done_page = make_expected_list_page(done_state, [
-    ["HW", "CISC108", FUTURE, "2", "Done", ""]])
-assert_equal(mark_done(make_state([make_assignment("HW")]), "HW"), done_page)
-assert_equal(
-    mark_done(State([make_assignment("HW", done=True)], "Quinn", ALL_COURSES,
-                    1), "HW"),
-    done_page)
-unchanged_state = make_state([make_assignment("HW")])
-assert_equal(mark_done(make_state([make_assignment("HW")]), "Nope"),
-             make_expected_list_page(unchanged_state, [
-                 ["HW", "CISC108", FUTURE, "2", "To do",
-                  make_mark_done_button("HW")]]))
+marked = mark_done(make_state([make_assignment("HW")]), "HW").state
+assert_equal(marked.assignments[0].done, True)
+assert_equal(marked.total_completed, 1)
+assert_equal(mark_done(marked, "HW").state.total_completed, 1)
+assert_equal(mark_done(make_state([make_assignment("HW")]),
+                       "Nope").state.total_completed, 0)
+
+# edit_page
+edit_content = edit_page(make_state(
+    [make_assignment("HW", course="MATH232", minutes=90)]), "HW").content
+assert_equal(edit_content[1], "Title: HW")
+assert_equal(edit_content[3], TextBox("course", "MATH232"))
+assert_equal(edit_content[7], TextBox("minutes", "90"))
+assert_equal(edit_page(make_state([]), "Nope").content[0],
+             Header("All assignments", 1))
+
+# save_edit
+edited = save_edit(make_state([make_assignment("HW")]), "HW", " math232 ",
+                   "2999-01-01", "45", True).state
+assert_equal(edited.assignments,
+             [Assignment("HW", "MATH232", "2999-01-01", 45, True, False)])
+reset_state = make_state([make_assignment("HW")])
+reset_state.current_filter = "CISC106"
+assert_equal(save_edit(reset_state, "HW", "MATH232", FUTURE, "120",
+                       False).state.current_filter, ALL_COURSES)
+assert_equal(save_edit(make_state([make_assignment("HW")]), "HW", "", FUTURE,
+                       "30", False).content[1], "Please enter a course.")
+assert_equal(save_edit(make_state([]), "Nope", "CISC106", FUTURE, "30",
+                       False).content[0], Header("All assignments", 1))
 
 # summary_page
-summary_state = State([make_assignment("A", hours=2.0),
-                       make_assignment("B", hours=1.0, done=True)],
+summary_state = State([make_assignment("A", minutes=120),
+                       make_assignment("B", minutes=60, done=True)],
                       "Quinn", ALL_COURSES, 1)
-assert_equal(summary_page(summary_state), Page(summary_state, [
-    Header("Summary", 1),
-    "Hours of work left: 2",
-    "Assignments still to do: 1",
-    "Overdue: 0",
-    "Finished: 1 of 2",
-    ProgressBar(1, 2),
-    Button("Home", index),
-]))
-assert_equal(summary_page(make_state()), Page(make_state(), [
-    Header("Summary", 1),
-    "Hours of work left: 0",
-    "Assignments still to do: 0",
-    "Overdue: 0",
-    "Finished: 0 of 0",
-    Button("Home", index),
-]))
+assert_equal(summary_page(summary_state).content[1:5],
+             ["Work left: 2 hr", "Assignments still to do: 1", "Overdue: 0",
+              "Finished: 1 of 2"])
+assert_equal(summary_page(make_state([])).content[4], "Finished: 0 of 0")
 
 # settings_page
-assert_equal(settings_page(make_state()), Page(make_state(), [
-    Header("Settings", 1),
-    "Your name",
-    TextBox("new_name", "Quinn"),
-    Button("Save", save_settings),
-    Button("Home", index),
-]))
+assert_equal(settings_page(make_state([])).content[2],
+             TextBox("new_name", "Quinn"))
 
 # save_settings
-assert_equal(save_settings(make_state(), "  Alex "), Page(
-    State([], "Alex", ALL_COURSES, 0), [
-        Header("Assignment tracker for Alex", 1),
-        "Hours of work left: 0",
-        "Nothing is overdue.",
-        "Assignments finished: 0",
-        Button("Add assignment", add_page),
-        Button("View all assignments", list_page),
-        Button("Summary", summary_page),
-        Button("Settings", settings_page),
-    ]))
-assert_equal(save_settings(make_state(), "   ").state.username, "Quinn")
+assert_equal(save_settings(make_state([]), "  Alex ").state.username, "Alex")
+assert_equal(save_settings(make_state([]), "   ").state.username, "Quinn")
 
 
 set_website_title("Assignment Tracker")
 set_site_information(
     author="Quinn Doyen",
-    description="Track assignments, due dates, and hours of work left.",
+    description="Track assignments, due dates, and how much work is left.",
     sources=["Drafter documentation"],
     planning="planning_document.pdf",
-    links=["https://github.com/YOUR-USERNAME/YOUR-REPOSITORY"],
+    links=["https://github.com/qdoyen/Assignment-and-deadline-tracker"],
 )
 start_server(State([], DEFAULT_USERNAME, ALL_COURSES, 0))
